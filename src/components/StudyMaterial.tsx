@@ -29,6 +29,8 @@ import { TabsContent } from "./ui/tabs";
 import axios, { AxiosResponse } from "axios";
 // import { useStore } from "zustand";
 
+type Vote = { id: string; name: string; voteCount: number; hasVoted: boolean };
+
 interface StudyMaterialProps {
     tab: Tab;
     course: Courses;
@@ -79,7 +81,9 @@ const StudyMaterial = ({
         return [];
     };
 
-    const { data, isLoading, error, refetch, isFetching } = useQuery({
+    const { data, isLoading, error, refetch, isFetching } = useQuery<
+        Drive[] | null
+    >({
         queryKey: generateQueryKey(),
         queryFn: async () => {
             if (course === Courses.BTECH) {
@@ -108,20 +112,16 @@ const StudyMaterial = ({
         },
     });
 
-    const { data: votes, isLoading: isVoteLoading } = useQuery({
+    const { data: votes, isLoading: isVoteLoading } = useQuery<Vote[]>({
         queryKey: generateUpvoteQueryKey(),
         enabled: Array.isArray(data) && data.length > 0,
         queryFn: async () => {
-            const files = data!.map((d) => ({ id: d.id, name: d.name }));
+            const files = data!.map((d: Drive) => ({ id: d.id, name: d.name }));
 
-            const response: AxiosResponse<
-                {
-                    id: string;
-                    name: string;
-                    voteCount: number;
-                    hasVoted: boolean;
-                }[]
-            > = await axios.post(`/api/vote?action=getVotes`, files);
+            const response: AxiosResponse<Vote[]> = await axios.post(
+                `/api/vote?action=getVotes`,
+                files
+            );
 
             return response.data;
         },
@@ -148,7 +148,7 @@ const StudyMaterial = ({
 
             {data && !error && (
                 <div className="grid grid-cols-2 gap-4 rounded-md bg-accent p-1.5 md:grid-cols-3 xl:grid-cols-4">
-                    {data.map((d) => (
+                    {data.map((d: Drive) => (
                         <div
                             key={d.id}
                             className={cn(
@@ -183,7 +183,7 @@ const StudyMaterial = ({
                                     material={d}
                                     isLoading={isVoteLoading}
                                     vote={votes?.find(
-                                        (vote) => vote.id === d.id
+                                        (vote: Vote) => vote.id === d.id
                                     )}
                                 />
                                 <div
