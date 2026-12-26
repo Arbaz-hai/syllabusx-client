@@ -1,611 +1,395 @@
 "use client";
 
 import { useLocalStorage } from "@mantine/hooks";
-import {
-    CommandDialog,
-    CommandEmpty,
-    CommandGroup,
-    CommandInput,
-    CommandItem,
-    CommandList,
-    CommandSeparator,
-} from "../ui/command";
-import _ from "lodash";
-import { useCallback, useEffect, useState } from "react";
-import { useSearch } from "@/hooks/use-search";
 import { useQuery } from "@tanstack/react-query";
-import { search } from "@/lib/server";
-import { Departments, Semesters, SubjectSearchResult } from "@/config";
-import { ScrollArea, ScrollBar } from "../ui/scroll-area";
-import { useRouter } from "next/navigation";
-import { Badge } from "../ui/badge";
-import { cn } from "@/lib/utils";
 import {
+    ArrowLeft,
     Bug,
+    Clock,
+    GraduationCap,
     Instagram,
-    Loader2,
     MessageSquarePlus,
     NotepadTextDashedIcon,
     Search,
     Sparkles,
     Star,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import type { Departments, SubjectSearchResult } from "@/config";
 import { useAi } from "@/hooks/use-ai";
-import useStore from "@/hooks/use-store";
 import { useFeedback } from "@/hooks/use-feedback";
+import { useSearch } from "@/hooks/use-search";
+import useStore from "@/hooks/use-store";
+import {
+    matchesScope,
+    planSearch,
+    semesterLabel,
+    type Completion,
+} from "@/lib/search-completions";
+import { search } from "@/lib/server";
+import {
+    CommandDialog,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList,
+    CommandShortcut,
+} from "../ui/command";
 
-const SearchModal = () => {
+const repo = "https://github.com/akshat-OwO/syllabusx-client";
+const icons: Record<string, typeof Search> = {
+    ai: Search,
+    mock: NotepadTextDashedIcon,
+    github: Star,
+    instagram: Instagram,
+    bug: Bug,
+    feature: Sparkles,
+    feedback: MessageSquarePlus,
+};
+
+export default function SearchModal() {
     const { isOpen, onOpen, onClose } = useSearch();
+    const router = useRouter();
     const ai = useStore(useAi, (state) => state);
     const feedback = useFeedback();
-
-    const [isSearching, setIsSearching] = useState<boolean>(true);
-    const [query, setQuery] = useState<string>("");
-    const [debouncedQuery, setDebouncedQuery] = useState<string>("");
-    const [currentValue, setCurrentValue] = useState<string>("-");
-    const [selectedSubject, setSelectedSubject] =
-        useState<SubjectSearchResult | null>(null);
-
-    const [subjectHistory, setSubjectHistory] = useLocalStorage<string[]>({
+    const [history, setHistory] = useLocalStorage<string[]>({
         key: "subject-history",
         defaultValue: [],
     });
+    const [query, setQuery] = useState("");
+    const [active, setActive] = useState("");
+    const [selected, setSelected] = useState<SubjectSearchResult | null>(null);
+    const [debounced, setDebounced] = useState("");
+    const { items, scope, term } = planSearch(query, history);
+    const remote = isOpen && !selected && term.length >= 4;
+    useEffect(() => {
+        setDebounced("");
+        if (!remote) return;
+        const timer = setTimeout(() => setDebounced(term), 500);
+        return () => clearTimeout(timer);
+    }, [term, remote]);
 
-    const router = useRouter();
-
-    const { data, isLoading } = useQuery<SubjectSearchResult[]>({
-        enabled: isSearching && debouncedQuery.length > 3,
-        queryKey: ["search", debouncedQuery],
-        queryFn: () =>
-            search({
-                query: debouncedQuery,
-            }),
+    const enabled = remote && term === debounced;
+    const results = useQuery<SubjectSearchResult[]>({
+        queryKey: ["search", term],
+        enabled,
+        queryFn: () => search({ query: term }),
+        retry: false,
     });
-
-    const handleHistory = (path: string) => {
-        setSubjectHistory((prev) => {
-            let history: string[] = [];
-            if (prev.includes(path)) {
-                prev.splice(prev.indexOf(path), 1);
-            }
-            history = [path, ...prev];
-            if (history.length > 7) {
-                history.pop();
-            }
-            return history;
-        });
-    };
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    const debouncedUpdate = useCallback(
-        _.debounce((value: string) => setDebouncedQuery(value), 500),
-        []
-    );
+    const subjects: SubjectSearchResult[] = enabled
+        ? (results.data ?? []).filter((s: SubjectSearchResult) =>
+              matchesScope(s, scope)
+          )
+        : [];
+    const loading = remote && (!enabled || results.isFetching);
 
     useEffect(() => {
-        if (query.length > 0) {
-            debouncedUpdate(query);
-        } else {
-            setDebouncedQuery("");
-        }
-        return () => {
-            debouncedUpdate.cancel();
-        };
-    }, [query, debouncedUpdate]);
-
-    useEffect(() => {
-        const down = (e: KeyboardEvent) => {
+        const down = (event: KeyboardEvent) => {
             if (
-                (!isOpen && e.key === "k" && (e.metaKey || e.ctrlKey)) ||
-                e.key === "/"
-            ) {
-                if (
-                    (e.target instanceof HTMLElement &&
-                        e.target.isContentEditable) ||
-                    e.target instanceof HTMLInputElement ||
-                    e.target instanceof HTMLTextAreaElement ||
-                    e.target instanceof HTMLSelectElement
-                ) {
-                    return;
-                }
-
-                e.preventDefault();
-                onOpen();
+                isOpen ||
+                !(
+                    event.key === "/" ||
+                    (event.key.toLowerCase() === "k" &&
+                        (event.metaKey || event.ctrlKey))
+                )
+            )
                 return;
-            }
+            if (
+                event.target instanceof HTMLElement &&
+                (event.target.isContentEditable ||
+                    event.target.matches("input, textarea, select"))
+            )
+                return;
+            event.preventDefault();
+            onOpen();
         };
-
         document.addEventListener("keydown", down);
-        return () => {
-            document.removeEventListener("keydown", down);
-        };
+        return () => document.removeEventListener("keydown", down);
     }, [isOpen, onOpen]);
 
-    useEffect(() => {
-        if (data && data.length > 0 && !selectedSubject) {
-            const firstSubject = data[0];
-            const firstItemValue = `${_.camelCase(firstSubject.content.name)} ${firstSubject.content.name} ${firstSubject.content.theorypapercode} ${firstSubject.content.sem} ${firstSubject.content.dept?.join(",")} 0`;
-            setCurrentValue(firstItemValue);
-        } else if (selectedSubject) {
-            setCurrentValue("back-to-search");
-        } else {
-            setCurrentValue("-");
+    function change(value: string) {
+        setQuery(value);
+        setActive("");
+        setSelected(null);
+    }
+
+    function close() {
+        change("");
+        onClose();
+    }
+
+    function visit(path: string, remember = false) {
+        if (remember)
+            setHistory((prev) =>
+                [path, ...prev.filter((p) => p !== path)].slice(0, 7)
+            );
+        close();
+        router.push(path);
+    }
+
+    function choose(item: Completion) {
+        if (item.path) return visit(item.path, item.group === "History");
+        close();
+        switch (item.id) {
+            case "ai":
+                ai?.completion.onOpen();
+                break;
+            case "mock":
+                ai?.mock.onOpen();
+                break;
+            case "feedback":
+                feedback.onOpen();
+                break;
+            case "github":
+                window.open(repo, "_blank", "noopener,noreferrer");
+                break;
+            case "instagram":
+                window.open(
+                    "https://www.instagram.com/syllabusx_.live/",
+                    "_blank",
+                    "noopener,noreferrer"
+                );
+                break;
+            case "bug":
+                window.open(
+                    repo + "/issues/new?template=bug-report.yml",
+                    "_blank",
+                    "noopener,noreferrer"
+                );
+                break;
+            case "feature":
+                window.open(
+                    repo + "/issues/new?template=feature-request.yml",
+                    "_blank",
+                    "noopener,noreferrer"
+                );
+                break;
         }
-    }, [data, selectedSubject]);
+    }
 
-    const runCommand = useCallback(
-        (command: () => unknown) => {
-            onClose();
-            setCurrentValue("-");
-            command();
-        },
-        [onClose]
-    );
-
-    const navigateToSubject = (
-        subject: SubjectSearchResult,
-        specificDept?: Departments
-    ) => {
-        runCommand(() => {
-            let routePath = "/courses";
-
-            routePath += `/${subject.content.course.toLowerCase()}`;
-            routePath += `/${Object.entries(Semesters).find(([, val]) => val === subject.content.sem)?.[0]}`;
-
-            const departmentToUse =
-                specificDept ||
-                (subject?.content.dept && subject.content.dept.length > 0
-                    ? subject.content.dept[0]
-                    : null);
-
-            if (departmentToUse) {
-                routePath += `/${Object.entries(Departments)
-                    .find(([, val]) => val === departmentToUse)?.[0]
-                    .toLowerCase()}`;
-            }
-
-            routePath += `/${subject.content.name.toLowerCase().split(" ").join("-")}`;
-
-            handleHistory(routePath);
-            router.push(routePath);
-        });
-    };
-
-    const handleSelectSubject = (subject: SubjectSearchResult) => {
-        if (subject.content.dept && subject.content.dept.length > 1) {
-            setIsSearching(false);
-            setQuery("");
-            setSelectedSubject(subject);
-        } else {
-            navigateToSubject(subject);
+    function openSubject(subject: SubjectSearchResult, dept?: Departments) {
+        const { content } = subject;
+        const departments = content.dept ?? [];
+        const branch = dept ?? departments.find((d) => d === scope.department);
+        if (!branch && departments.length > 1) {
+            setSelected(subject);
+            setActive("");
+            return;
         }
-    };
+        const path = [
+            content.course,
+            semesterLabel(content.sem),
+            branch ?? departments[0],
+            content.name.replace(/ /g, "-"),
+        ];
+        visit(
+            "/courses/" +
+                path
+                    .filter((s): s is string => Boolean(s))
+                    .map((s) => encodeURIComponent(s.toLowerCase()))
+                    .join("/"),
+            true
+        );
+    }
 
-    const goBackToSearchResults = () => {
-        setIsSearching(true);
-        setSelectedSubject(null);
-    };
-
+    const current = selected
+        ? active || "back"
+        : active || items[0]?.id || subjects[0]?.id || "";
+    const groups = query.trim()
+        ? ["Completions"]
+        : ["History", "AI", "Miscellaneous"];
     return (
         <CommandDialog
             open={isOpen}
             onOpenChange={(open) => {
-                if (!open) {
-                    onClose();
-                    setSelectedSubject(null);
-                }
+                if (!open) close();
             }}
-            value={currentValue}
-            onValueChange={setCurrentValue}
+            shouldFilter={false}
+            value={current}
+            onValueChange={setActive}
             className="[&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-2"
             dialogClassName="border-none outline-none"
         >
-            <div className="flex flex-col gap-2">
-                <div className="relative">
-                    <CommandInput
-                        placeholder="Type a command to search..."
-                        className={cn(!isSearching && "pl")}
-                        containerClassName="border-none"
-                        value={query}
-                        onValueChange={setQuery}
-                        onKeyDown={(e) => {
-                            if (!isSearching) {
-                                if (e.key === "Backspace" && query.length === 0)
-                                    goBackToSearchResults();
-                            }
-                        }}
-                        isLoading={isLoading}
-                    />
-                    <div className="absolute right-12 top-1/2 flex -translate-y-1/2 items-center gap-2">
-                        {!isSearching && selectedSubject && (
-                            <Badge
-                                variant="outline"
-                                className="cursor-pointer rounded-md border-secondary bg-background"
-                                onClick={() => goBackToSearchResults()}
-                            >
-                                {selectedSubject.content.name}
-                            </Badge>
-                        )}
-                    </div>
-                </div>
-            </div>
+            <CommandInput
+                aria-label="Search subjects and commands"
+                placeholder="Search subjects or try btech 1st cse"
+                value={query}
+                onValueChange={change}
+                isLoading={loading}
+                containerClassName="border-none"
+                onKeyDown={(e) => {
+                    if (selected && e.key === "Backspace") {
+                        e.preventDefault();
+                        change(query);
+                        return;
+                    }
+                    if (
+                        e.key !== "Tab" ||
+                        e.shiftKey ||
+                        e.ctrlKey ||
+                        e.altKey ||
+                        e.metaKey ||
+                        e.nativeEvent.isComposing ||
+                        selected ||
+                        !query.trim()
+                    )
+                        return;
+                    const item = items.find((i) => i.id === current);
+                    if (item) {
+                        const next = item.text + " ";
+                        if (next !== query) {
+                            e.preventDefault();
+                            change(next);
+                        }
+                    } else {
+                        const subject = subjects.find(
+                            (s: SubjectSearchResult) => s.id === current
+                        );
+                        if (subject) {
+                            e.preventDefault();
+                            openSubject(subject);
+                        }
+                    }
+                }}
+            />
             <CommandList>
-                {selectedSubject &&
-                selectedSubject.content?.dept &&
-                selectedSubject.content.dept.length > 0 ? (
+                {selected ? (
                     <>
                         <CommandItem
-                            className="group mx-2 cursor-pointer text-xs font-semibold"
-                            onSelect={() => goBackToSearchResults()}
-                            forceMount
+                            value="back"
+                            onSelect={() => change(query)}
                         >
-                            <Badge
-                                variant="outline"
-                                className="mr-2 rounded-md border-secondary bg-background text-muted-foreground group-aria-selected:text-foreground"
-                            >
-                                ←
-                            </Badge>
+                            <ArrowLeft />
                             Back to search results
                         </CommandItem>
-                        <CommandGroup heading="Select Department">
-                            {selectedSubject.content.dept.map(
-                                (departmentValue) => {
-                                    const departmentName = Object.entries(
-                                        Departments
-                                    ).find(
-                                        ([, val]) => val === departmentValue
-                                    )?.[0];
-
-                                    return (
-                                        <CommandItem
-                                            key={departmentValue}
-                                            className="group cursor-pointer text-xs font-semibold"
-                                            onSelect={() =>
-                                                navigateToSubject(
-                                                    selectedSubject,
-                                                    departmentValue
-                                                )
-                                            }
-                                        >
-                                            <div className="flex w-full items-center justify-between">
-                                                <div className="flex items-center gap-2">
-                                                    <Badge
-                                                        variant="outline"
-                                                        className="rounded-md border-secondary bg-background"
-                                                    >
-                                                        {departmentName}
-                                                    </Badge>
-                                                    <p className="max-w-[9rem] truncate text-ellipsis text-xs text-muted-foreground group-aria-selected:text-foreground">
-                                                        {
-                                                            selectedSubject
-                                                                .content.name
-                                                        }
-                                                    </p>
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <Badge
-                                                        variant="outline"
-                                                        className="whitespace-nowrap rounded-md border-secondary bg-background text-xs font-normal text-muted-foreground group-aria-selected:text-foreground"
-                                                    >
-                                                        {
-                                                            selectedSubject
-                                                                .content
-                                                                .theorypapercode
-                                                        }
-                                                    </Badge>
-                                                    {selectedSubject.content
-                                                        .labpapercode && (
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="whitespace-nowrap rounded-md border-secondary bg-background text-xs font-normal text-muted-foreground group-aria-selected:text-foreground"
-                                                        >
-                                                            {
-                                                                selectedSubject
-                                                                    .content
-                                                                    .labpapercode
-                                                            }
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </CommandItem>
-                                    );
-                                }
-                            )}
+                        <CommandGroup
+                            heading={
+                                "Choose a department for " +
+                                selected.content.name
+                            }
+                        >
+                            {selected.content.dept?.map((d) => (
+                                <CommandItem
+                                    key={d}
+                                    value={d}
+                                    onSelect={() => openSubject(selected, d)}
+                                >
+                                    {d}
+                                </CommandItem>
+                            ))}
                         </CommandGroup>
                     </>
                 ) : (
                     <>
-                        <CommandEmpty className="mx-auto flex min-h-[9rem] w-full items-center justify-center text-sm">
-                            {isLoading ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                                "No results found."
-                            )}
-                        </CommandEmpty>
-                        <CommandGroup heading={data && "subject"}>
-                            {data &&
-                                data.length > 0 &&
-                                data.map(
-                                    (
-                                        subject: SubjectSearchResult,
-                                        i: number
-                                    ) => (
-                                        <CommandItem
-                                            key={`${_.camelCase(subject.content.name)} ${subject.content.theorypapercode} ${subject.content.sem} ${subject.content.dept?.join(",")} ${i}`}
-                                            value={`${_.camelCase(subject.content.name)} ${subject.content.theorypapercode} ${subject.content.sem} ${subject.content.dept?.join(",")} ${i}`}
-                                            className="group cursor-pointer text-xs font-semibold"
-                                            onSelect={() =>
-                                                handleSelectSubject(subject)
-                                            }
-                                        >
-                                            <div className="flex w-full flex-col gap-2.5">
-                                                <div className="flex items-center justify-between">
-                                                    <p className="truncate text-ellipsis text-xs text-muted-foreground group-aria-selected:text-foreground">
-                                                        {subject.content.name}
+                        {groups.map((group) => {
+                            const options = items.filter(
+                                (i) =>
+                                    group === "Completions" || i.group === group
+                            );
+                            if (!options.length) return null;
+                            return (
+                                <CommandGroup key={group} heading={group}>
+                                    {options.map((item) => {
+                                        const Icon =
+                                            icons[item.id] ??
+                                            (item.group === "History"
+                                                ? Clock
+                                                : GraduationCap);
+                                        return (
+                                            <CommandItem
+                                                key={item.id}
+                                                value={item.id}
+                                                onSelect={() => choose(item)}
+                                                className="cursor-pointer"
+                                            >
+                                                <Icon />
+                                                <span className="truncate">
+                                                    {item.label}
+                                                </span>
+                                                {group === "Completions" && (
+                                                    <CommandShortcut>
+                                                        {item.group}
+                                                    </CommandShortcut>
+                                                )}
+                                            </CommandItem>
+                                        );
+                                    })}
+                                </CommandGroup>
+                            );
+                        })}
+                        {subjects.length > 0 && (
+                            <CommandGroup heading="Subjects">
+                                {subjects.map(
+                                    (subject: SubjectSearchResult) => {
+                                        const c = subject.content;
+                                        return (
+                                            <CommandItem
+                                                key={subject.id}
+                                                value={subject.id}
+                                                onSelect={() =>
+                                                    openSubject(subject)
+                                                }
+                                                className="cursor-pointer"
+                                            >
+                                                <div className="min-w-0">
+                                                    <p className="font-medium">
+                                                        {c.name}
                                                     </p>
-                                                    <div className="flex items-center gap-2">
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="whitespace-nowrap rounded-md border-secondary bg-background text-xs font-normal text-muted-foreground group-aria-selected:text-foreground"
-                                                        >
-                                                            {
-                                                                subject.content
-                                                                    .theorypapercode
-                                                            }
-                                                        </Badge>
-                                                        {subject.content
-                                                            .labpapercode && (
-                                                            <Badge
-                                                                variant="outline"
-                                                                className="whitespace-nowrap rounded-md border-secondary bg-background text-xs font-normal text-muted-foreground group-aria-selected:text-foreground"
-                                                            >
-                                                                {
-                                                                    subject
-                                                                        .content
-                                                                        .labpapercode
-                                                                }
-                                                            </Badge>
-                                                        )}
-                                                    </div>
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {[
+                                                            c.course,
+                                                            semesterLabel(
+                                                                c.sem
+                                                            ),
+                                                            c.dept?.join(", "),
+                                                            c.theorypapercode,
+                                                            c.labpapercode,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(" · ")}
+                                                    </p>
                                                 </div>
-                                                <div className="flex items-center justify-between gap-4">
-                                                    <div className="flex items-center gap-2">
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="rounded-md border-secondary bg-background font-normal text-muted-foreground duration-0 group-aria-selected:bg-primary group-aria-selected:text-primary-foreground"
-                                                        >
-                                                            {subject.content.course.toUpperCase()}
-                                                        </Badge>
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="rounded-md border-secondary bg-background font-normal text-muted-foreground duration-0 group-aria-selected:bg-primary group-aria-selected:text-primary-foreground"
-                                                        >
-                                                            {
-                                                                Object.entries(
-                                                                    Semesters
-                                                                ).find(
-                                                                    ([, val]) =>
-                                                                        val ===
-                                                                        subject
-                                                                            .content
-                                                                            .sem
-                                                                )?.[0]
-                                                            }
-                                                        </Badge>
-                                                    </div>
-                                                    {subject.content.dept &&
-                                                        subject.content.dept
-                                                            .length > 0 && (
-                                                            <ScrollArea className="flex-1">
-                                                                <div className="flex items-center gap-2">
-                                                                    {subject.content.dept.map(
-                                                                        (
-                                                                            dept
-                                                                        ) => (
-                                                                            <Badge
-                                                                                key={
-                                                                                    dept
-                                                                                }
-                                                                                variant="outline"
-                                                                                className="rounded-md border-secondary bg-background text-xs font-normal text-muted-foreground"
-                                                                            >
-                                                                                {
-                                                                                    dept
-                                                                                }
-                                                                            </Badge>
-                                                                        )
-                                                                    )}
-                                                                </div>
-                                                                <ScrollBar orientation="horizontal" />
-                                                            </ScrollArea>
-                                                        )}
-                                                </div>
-                                            </div>
-                                        </CommandItem>
-                                    )
+                                            </CommandItem>
+                                        );
+                                    }
                                 )}
-                        </CommandGroup>
-                        {data && <CommandSeparator />}
-                        <CommandGroup heading="History">
-                            {subjectHistory.map((subject) => (
-                                <CommandItem
-                                    key={subject}
-                                    className="group cursor-pointer text-xs font-normal"
-                                    value={subject}
-                                    onSelect={() => {
-                                        runCommand(() => {
-                                            handleHistory(subject);
-                                            router.push(subject);
-                                        });
-                                    }}
-                                >
-                                    <p className="truncate text-ellipsis text-xs text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        {_.startCase(subject.split("/").pop())
-                                            .split("-")
-                                            .join(" ")}
-                                    </p>
-                                </CommandItem>
-                            ))}
-                        </CommandGroup>
-                        <CommandGroup heading="AI">
-                            <CommandItem
-                                value={"search with ai"}
-                                keywords={["ai", "search", "ai"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        if (!ai) return;
-                                        ai.completion.onOpen();
-                                    })
-                                }
+                            </CommandGroup>
+                        )}
+                        {!items.length && !subjects.length && (
+                            <div
+                                role="status"
+                                className="p-6 text-center text-sm text-muted-foreground"
                             >
-                                <div className="flex w-full items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <Search className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                        <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                            Search with AI
-                                        </p>
-                                    </div>
-                                    <Badge
-                                        variant="outline"
-                                        className="rounded-md border-secondary bg-background font-normal text-muted-foreground duration-0 group-aria-selected:bg-primary group-aria-selected:font-semibold group-aria-selected:text-primary-foreground"
-                                    >
-                                        AI
-                                    </Badge>
-                                </div>
-                            </CommandItem>
-                            <CommandItem
-                                value={"generate mock test"}
-                                keywords={["ai", "generate", "mock", "test"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        if (!ai) return;
-                                        ai.mock.onOpen();
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <NotepadTextDashedIcon className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                        <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                            Generate mock test
-                                        </p>
-                                    </div>
-                                    <Badge
-                                        variant="outline"
-                                        className="rounded-md border-secondary bg-background font-normal text-muted-foreground duration-0 group-aria-selected:bg-primary group-aria-selected:font-semibold group-aria-selected:text-primary-foreground"
-                                    >
-                                        AI
-                                    </Badge>
-                                </div>
-                            </CommandItem>
-                        </CommandGroup>
-                        <CommandGroup heading="Miscellaneous">
-                            <CommandItem
-                                value={"github"}
-                                keywords={["github", "star"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        window.open(
-                                            "https://github.com/akshat-OwO/syllabusx-client",
-                                            "_blank"
-                                        );
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center gap-2">
-                                    <Star className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                    <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        Star us on Github
-                                    </p>
-                                </div>
-                            </CommandItem>
-                            <CommandItem
-                                value={"instagram"}
-                                keywords={["instagram", "follow"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        window.open(
-                                            "https://www.instagram.com/syllabusx_.live/",
-                                            "_blank"
-                                        );
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center gap-2">
-                                    <Instagram className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                    <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        Follow us on Instagram
-                                    </p>
-                                </div>
-                            </CommandItem>
-                            <CommandItem
-                                value={"bug"}
-                                keywords={["bug", "issue", "report"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        window.open(
-                                            "https://github.com/akshat-OwO/syllabusx-client/issues/new?template=bug-report.yml",
-                                            "_blank"
-                                        );
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center gap-2">
-                                    <Bug className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                    <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        Report an issue on Github
-                                    </p>
-                                </div>
-                            </CommandItem>
-                            <CommandItem
-                                value={"feature-request"}
-                                keywords={["feature", "request"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        window.open(
-                                            "https://github.com/akshat-OwO/syllabusx-client/issues/new?template=feature-request.yml",
-                                            "_blank"
-                                        );
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center gap-2">
-                                    <Sparkles className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                    <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        Request for a new feature on Github
-                                    </p>
-                                </div>
-                            </CommandItem>
-                            <CommandItem
-                                value={"feedback"}
-                                keywords={["feedback", "form"]}
-                                className="group cursor-pointer text-xs font-normal"
-                                onSelect={() =>
-                                    runCommand(() => {
-                                        feedback.onOpen();
-                                    })
-                                }
-                            >
-                                <div className="flex w-full items-center gap-2">
-                                    <MessageSquarePlus className="h-4 w-4 stroke-muted group-aria-selected:stroke-primary" />
-                                    <p className="text-muted-foreground group-aria-selected:font-semibold group-aria-selected:text-foreground">
-                                        Give us Feedback
-                                    </p>
-                                </div>
-                            </CommandItem>
-                        </CommandGroup>
+                                {loading
+                                    ? "Searching subjects…"
+                                    : enabled && results.isError
+                                      ? "Search is unavailable. Try again later."
+                                      : term && term.length < 4
+                                        ? "Type at least four characters to search subjects."
+                                        : "No results found."}
+                            </div>
+                        )}
                     </>
                 )}
             </CommandList>
+            {!selected && !query && history.length > 0 && (
+                <button
+                    type="button"
+                    className="mx-4 mb-2 w-fit text-xs text-muted-foreground underline hover:text-foreground"
+                    onClick={() => {
+                        setHistory([]);
+                        setActive("");
+                    }}
+                >
+                    Clear recent subjects
+                </button>
+            )}
+            <div className="border-t px-4 py-2 text-xs text-muted-foreground">
+                {selected
+                    ? "Backspace to return"
+                    : "↑ ↓ to choose · Tab to complete · Enter to open"}
+            </div>
         </CommandDialog>
     );
-};
-
-export default SearchModal;
+}

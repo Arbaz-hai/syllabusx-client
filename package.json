@@ -13,6 +13,7 @@
         "deploy": "alchemy deploy",
         "destroy": "alchemy destroy",
         "start": "next start",
+        "test:search": "tsc --skipLibCheck --strict --target es2022 --module commonjs --outDir .feature-tests tests/search.test.ts && node --test .feature-tests/tests/search.test.js",
         "lint": "next lint",
         "release": "changeset publish",
         "format": "prettier --check .",

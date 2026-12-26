@@ -293,7 +293,7 @@ export async function search({
         const response: AxiosResponse<
             SubjectSearchResult[],
             { error: string }
-        > = await axios.get(`${server}search?q=${query}`);
+        > = await axios.get(`${server}search`, { params: { q: query } });
         return response.data;
     } catch (error) {
         let res;
