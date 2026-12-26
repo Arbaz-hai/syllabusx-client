@@ -76,3 +76,11 @@ test("history does not accept external destinations or broken storage", () => {
     );
     assert.equal(planSearch("btech", []).items[0].path, "/courses/btech");
 });
+
+test("preserve subject punctuation and case after stripping local filters", () => {
+    assert.equal(
+        planSearch("B.Tech 1st CSE ASP.NET Programming", []).term,
+        "ASP.NET Programming"
+    );
+    assert.equal(planSearch("C++ & Java", []).term, "C++ & Java");
+});

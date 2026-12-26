@@ -208,7 +208,12 @@ export function planSearch(raw: string, history: string[]): Plan {
         return local([]);
     return {
         items: [],
-        term: remaining,
+        // Normalize only for local matching. Preserve punctuation in API queries.
+        term: raw
+            .trim()
+            .split(/\s+/)
+            .slice(query.split(" ").length - words.length)
+            .join(" "),
         scope: {
             course: course?.id,
             semester: semester?.value,
